@@ -37,11 +37,11 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 				{block.type === 'columns' && (
 					<div
 						class:list={['project-content__columns', block.columns.length > 2 && 'project-content__columns--wide']}
-						style={`--column-count: ${block.columns.length}`}
+						style={`--column-count: ${block.columns.length}; --column-widths: ${block.columns.map((column) => `${column.widthRatio ?? 1}fr`).join(' ')}`}
 					>
 						{block.columns.map((column) => (
 							<div class="project-content__column">
-							<Astro.self blocks={column} projectTitle={projectTitle} isRoot={false} />
+								<Astro.self blocks={column.blocks} projectTitle={projectTitle} isRoot={false} />
 							</div>
 						))}
 					</div>
@@ -50,7 +50,7 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 				{block.type === 'image' && (
 					<figure class="project-content__figure">
 						<img src={block.image.src} alt={block.image.alt || `${projectTitle} image ${index + 1}`} loading="lazy" />
-						{block.image.caption && <figcaption>{block.image.caption}</figcaption>}
+						{block.image.caption && <figcaption><ProjectRichText text={block.image.caption} runs={block.image.captionRuns} /></figcaption>}
 					</figure>
 				)}
 
@@ -59,33 +59,79 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 						{block.images.map((image, imageIndex) => (
 							<figure class="project-content__figure">
 								<img src={image.src} alt={image.alt || `${projectTitle} image ${index + imageIndex + 1}`} loading="lazy" />
-								{image.caption && <figcaption>{image.caption}</figcaption>}
+								{image.caption && <figcaption><ProjectRichText text={image.caption} runs={image.captionRuns} /></figcaption>}
 							</figure>
 						))}
 					</div>
 				)}
 
-				{block.type === 'heading' && block.level === 1 && <h2 class="project-content__heading"><ProjectRichText text={block.text} runs={block.runs} /></h2>}
-				{block.type === 'heading' && block.level === 2 && <h3 class="project-content__heading project-content__heading--level-2">{block.text}</h3>}
-				{block.type === 'heading' && block.level === 3 && <h4 class="project-content__heading project-content__heading--level-3">{block.text}</h4>}
-				{block.type === 'heading' && block.level === 4 && <h5 class="project-content__heading project-content__heading--level-4">{block.text}</h5>}
-				{block.type === 'paragraph' && <p class="project-content__paragraph"><ProjectRichText text={block.text} runs={block.runs} /></p>}
+				{block.type === 'heading' && block.level === 1 && <><h2 class="project-content__heading"><ProjectRichText text={block.text} runs={block.runs} /></h2>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</>}
+				{block.type === 'heading' && block.level === 2 && <><h3 class="project-content__heading project-content__heading--level-2"><ProjectRichText text={block.text} runs={block.runs} /></h3>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</>}
+				{block.type === 'heading' && block.level === 3 && <><h4 class="project-content__heading project-content__heading--level-3"><ProjectRichText text={block.text} runs={block.runs} /></h4>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</>}
+				{block.type === 'heading' && block.level === 4 && <><h5 class="project-content__heading project-content__heading--level-4"><ProjectRichText text={block.text} runs={block.runs} /></h5>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</>}
+				{block.type === 'paragraph' && <><p class="project-content__paragraph"><ProjectRichText text={block.text} runs={block.runs} /></p>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</>}
 				{block.type === 'quote' && (
 					<>
 						<blockquote class:list={['project-content__quote', index > openingHeadingIndex && index <= openingQuoteEndIndex && 'project-content__quote--opening']}>
 							<ProjectRichText text={block.text} runs={block.runs} />
 						</blockquote>
+						{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}
 						{index === openingQuoteEndIndex && openingInstagram && <InstagramLink href={openingInstagram.href} label={openingInstagram.label} />}
 					</>
 				)}
 				{block.type === 'callout' && (
-					<aside class:list={['project-content__callout', projectTitle === 'Gelar Budaya' && 'project-content__callout--notion']}>
+					<aside class="project-content__callout project-content__callout--notion">
 						{block.icon && <span class="project-content__callout-icon" aria-hidden="true">{block.icon}</span>}
 						{block.text && <div class="project-content__callout-label"><ProjectRichText text={block.text} runs={block.runs} /></div>}
 						{block.children && block.children.length > 0 && <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} />}
 					</aside>
 				)}
-				{block.type === 'list-item' && (block.ordered ? <ol class="project-content__list"><li><ProjectRichText text={block.text} runs={block.runs} /></li></ol> : <ul class="project-content__list"><li><ProjectRichText text={block.text} runs={block.runs} /></li></ul>)}
+				{block.type === 'list-item' && (
+					block.ordered ? (
+						<ol class="project-content__list"><li><ProjectRichText text={block.text} runs={block.runs} />{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</li></ol>
+					) : (
+						<ul class="project-content__list"><li><ProjectRichText text={block.text} runs={block.runs} />{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</li></ul>
+					)
+				)}
+				{block.type === 'to-do' && (
+					<div class="project-content__todo">
+						<input type="checkbox" checked={block.checked} disabled aria-label={block.text || 'Completed task'} />
+						<div><ProjectRichText text={block.text} runs={block.runs} />{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}</div>
+					</div>
+				)}
+				{block.type === 'toggle' && (
+					<details class="project-content__toggle">
+						<summary><ProjectRichText text={block.text} runs={block.runs} /></summary>
+						{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}
+					</details>
+				)}
+				{block.type === 'code' && <pre class="project-content__code"><code data-language={block.language}><ProjectRichText text={block.text} runs={block.runs} shortcodes={false} /></code></pre>}
+				{block.type === 'table' && (
+					<div class="project-content__table-wrap">
+						<table class="project-content__table">
+							<tbody>
+								{block.rows.map((row, rowIndex) => (
+									<tr>
+										{row.map((cell, cellIndex) => {
+										const isColumnHeader = block.hasColumnHeader && rowIndex === 0;
+										const isRowHeader = block.hasRowHeader && cellIndex === 0;
+										return isColumnHeader || isRowHeader
+											? <th scope={isColumnHeader ? 'col' : 'row'}><ProjectRichText text={cell.text} runs={cell.runs} /></th>
+											: <td><ProjectRichText text={cell.text} runs={cell.runs} /></td>;
+										})}
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				)}
+				{block.type === 'unsupported' && (
+					<aside class="project-content__unsupported" data-notion-block={block.blockType}>
+						<p>Notion block not yet supported: <code>{block.blockType}</code></p>
+						{block.text && <p><ProjectRichText text={block.text} runs={block.runs} /></p>}
+						{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} /> : null}
+					</aside>
+				)}
 				{block.type === 'divider' && <hr class="project-content__divider" />}
 
 				{block.type === 'video' && (
@@ -218,13 +264,26 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 
 	.project-content__columns {
 		display: grid;
-		grid-template-columns: repeat(var(--column-count), minmax(0, 1fr));
+		grid-template-columns: var(--column-widths, repeat(var(--column-count), minmax(0, 1fr)));
 		align-items: start;
 		gap: clamp(10px, 2vw, 22px);
 	}
 
 	.project-content__column { min-width: 0; }
 	.project-content__columns .project-content { gap: 0; margin-top: 0; }
+	.project-content__todo { display: flex; align-items: baseline; gap: 10px; color: var(--color-muted); font-size: 24px; line-height: var(--type-body-line); }
+	.project-content__todo input { flex: 0 0 auto; accent-color: var(--color-sage); }
+	.project-content__toggle { margin-bottom: 18px; color: var(--color-muted); font-size: 24px; line-height: var(--type-body-line); }
+	.project-content__toggle summary { cursor: pointer; }
+	.project-content__toggle > .project-content { margin-top: 12px; }
+	.project-content__code { overflow-x: auto; margin: 0 0 18px; padding: 16px; border-radius: 8px; background: color-mix(in srgb, var(--color-ink) 5%, var(--color-paper)); font-size: 0.8em; line-height: 1.5; }
+	.project-content__table-wrap { max-width: 100%; margin-bottom: 24px; overflow-x: auto; }
+	.project-content__table { width: 100%; border-collapse: collapse; color: var(--color-muted); font-size: 0.8em; line-height: 1.4; }
+	.project-content__table th,
+	.project-content__table td { padding: 10px 12px; border: 1px solid var(--color-line); text-align: left; vertical-align: top; }
+	.project-content__table th { color: var(--color-ink); font-weight: 700; }
+	.project-content__unsupported { margin-bottom: 18px; padding: 12px 16px; border-left: 2px solid var(--color-sage); color: var(--color-muted); font-size: 0.8em; line-height: 1.5; }
+	.project-content__unsupported p { margin: 0 0 8px; }
 
 	.project-content__heading {
 		margin: 0 0 14px;
@@ -291,8 +350,10 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 
 	@media (max-width: 700px) {
 		.project-content__row { gap: 10px; }
-		.project-content__columns--wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.project-content__columns { grid-template-columns: minmax(0, 1fr); }
 		.project-content__paragraph { font-size: var(--type-body-size); }
+		.project-content__todo,
+		.project-content__toggle { font-size: var(--type-body-size); }
 		.project-content__quote,
 		.project-content__callout,
 		.project-content__callout-label,

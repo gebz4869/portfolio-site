@@ -1,6 +1,7 @@
 ---
 import type { ProjectContentBlock } from '../lib/project-types';
 import ProjectRichText from './ProjectRichText.astro';
+import ProjectContent from './ProjectContent.astro';
 
 type Props = {
 	blocks: ProjectContentBlock[];
@@ -11,6 +12,7 @@ type Props = {
 };
 
 const { blocks, projectTitle, nested = false, leftAligned = false, isRoot = true } = Astro.props;
+const galleryHandledBlockTypes: string[] = ['image', 'image-row', 'columns', 'heading', 'paragraph', 'quote'];
 const graduationIndex = blocks.findIndex(
 	(block) => block.type === 'heading' && block.text.trim().toLowerCase() === 'graduation',
 );
@@ -50,7 +52,7 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 							alt={block.image.alt || `${projectTitle} photograph ${index + 1}`}
 							loading={index < 2 ? 'eager' : 'lazy'}
 						/>
-						{block.image.caption && <figcaption>{block.image.caption}</figcaption>}
+						{block.image.caption && <figcaption><ProjectRichText text={block.image.caption} runs={block.image.captionRuns} /></figcaption>}
 					</figure>
 				)}
 
@@ -63,7 +65,7 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 									alt={image.alt || `${projectTitle} photograph ${index + imageIndex + 1}`}
 									loading="lazy"
 								/>
-								{image.caption && <figcaption>{image.caption}</figcaption>}
+								{image.caption && <figcaption><ProjectRichText text={image.caption} runs={image.captionRuns} /></figcaption>}
 							</figure>
 						))}
 					</div>
@@ -72,22 +74,23 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 				{block.type === 'columns' && (
 					<div
 						class:list={['photography-gallery__columns', block.columns.length > 2 && 'photography-gallery__columns--wide']}
-						style={`--column-count: ${block.columns.length}`}
+						style={`--column-count: ${block.columns.length}; --column-widths: ${block.columns.map((column) => `${column.widthRatio ?? 1}fr`).join(' ')}`}
 					>
 						{block.columns.map((column) => (
 							<div class="photography-gallery__column">
-							<Astro.self blocks={column} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} />
+								<Astro.self blocks={column.blocks} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} />
 							</div>
 						))}
 					</div>
 				)}
 
-				{block.type === 'heading' && block.level === 1 && <h2 class="photography-gallery__heading">{block.text}</h2>}
-				{block.type === 'heading' && block.level === 2 && <h3 class="photography-gallery__heading photography-gallery__heading--sub photography-gallery__heading--level-2">{block.text}</h3>}
-				{block.type === 'heading' && block.level === 3 && <h4 class="photography-gallery__heading photography-gallery__heading--minor photography-gallery__heading--level-3">{block.text}</h4>}
-				{block.type === 'heading' && block.level === 4 && <h5 class="photography-gallery__heading photography-gallery__heading--minor photography-gallery__heading--level-4">{block.text}</h5>}
-				{block.type === 'paragraph' && <p class="photography-gallery__paragraph"><ProjectRichText text={block.text} runs={block.runs} /></p>}
-				{block.type === 'quote' && <blockquote class:list={['photography-gallery__quote', index > openingHeadingIndex && index <= openingQuoteEndIndex && 'photography-gallery__quote--opening']}><ProjectRichText text={block.text} runs={block.runs} /></blockquote>}
+				{block.type === 'heading' && block.level === 1 && <><h2 class="photography-gallery__heading"><ProjectRichText text={block.text} runs={block.runs} /></h2>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} /> : null}</>}
+				{block.type === 'heading' && block.level === 2 && <><h3 class="photography-gallery__heading photography-gallery__heading--sub photography-gallery__heading--level-2"><ProjectRichText text={block.text} runs={block.runs} /></h3>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} /> : null}</>}
+				{block.type === 'heading' && block.level === 3 && <><h4 class="photography-gallery__heading photography-gallery__heading--minor photography-gallery__heading--level-3"><ProjectRichText text={block.text} runs={block.runs} /></h4>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} /> : null}</>}
+				{block.type === 'heading' && block.level === 4 && <><h5 class="photography-gallery__heading photography-gallery__heading--minor photography-gallery__heading--level-4"><ProjectRichText text={block.text} runs={block.runs} /></h5>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} /> : null}</>}
+				{block.type === 'paragraph' && <><p class="photography-gallery__paragraph"><ProjectRichText text={block.text} runs={block.runs} /></p>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} /> : null}</>}
+				{block.type === 'quote' && <><blockquote class:list={['photography-gallery__quote', index > openingHeadingIndex && index <= openingQuoteEndIndex && 'photography-gallery__quote--opening']}><ProjectRichText text={block.text} runs={block.runs} /></blockquote>{block.children?.length ? <Astro.self blocks={block.children} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} /> : null}</>}
+				{!galleryHandledBlockTypes.includes(block.type) && <ProjectContent blocks={[block]} projectTitle={projectTitle} isRoot={false} />}
 			</div>
 			);
 		})}
@@ -151,7 +154,7 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 	.photography-gallery__image-row,
 	.photography-gallery__columns {
 		display: grid;
-		grid-template-columns: repeat(var(--column-count, 2), minmax(0, 1fr));
+		grid-template-columns: var(--column-widths, repeat(var(--column-count, 2), minmax(0, 1fr)));
 		align-items: start;
 		gap: clamp(10px, 2vw, 22px);
 	}
@@ -214,7 +217,7 @@ if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote
 
 	@media (max-width: 700px) {
 		.photography-gallery { gap: 10px; }
-		.photography-gallery__columns--wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.photography-gallery__columns { grid-template-columns: minmax(0, 1fr); }
 		.photography-gallery__paragraph { font-size: var(--type-body-size); }
 		.photography-gallery__quote,
 		.photography-gallery__heading--level-4 { font-size: var(--type-body-size); }

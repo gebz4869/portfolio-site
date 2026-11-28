@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertUniqueProjectSlugs, createProjectSlug } from '../src/lib/project-slug.mjs';
@@ -9,19 +9,38 @@ const notionVersion = '2026-03-11';
 const apiBase = 'https://api.notion.com/v1';
 const token = process.env.NOTION_API_KEY;
 const generatedFile = path.join(rootDirectory, '.astro', 'notion-projects.generated.ts');
+const syncStatusFile = path.join(rootDirectory, '.astro', 'notion-sync-status.generated.ts');
 
-async function writeGeneratedProjects(projects) {
-	await mkdir(path.dirname(generatedFile), { recursive: true });
-	await writeFile(generatedFile, `export const projects = ${JSON.stringify(projects, null, 2)};\n`);
+async function atomicWrite(filePath, contents) {
+	await mkdir(path.dirname(filePath), { recursive: true });
+	const temporaryFile = `${filePath}.${process.pid}.tmp`;
+	await writeFile(temporaryFile, contents);
+	await rename(temporaryFile, filePath);
 }
 
-async function useLocalFallback(reason) {
-	await writeGeneratedProjects([]);
-	console.warn(
-		`Notion sync unavailable: ${reason}\n` +
-		'Continuing the build with local fallback projects from src/data/projects.ts. ' +
-		'Notion content will not be included in this build.',
-	);
+async function writeGeneratedProjects(projects) {
+	await atomicWrite(generatedFile, `export const projects = ${JSON.stringify(projects, null, 2)};\n`);
+}
+
+async function writeSyncStatus(status) {
+	await atomicWrite(syncStatusFile, `export const notionSyncStatus = ${JSON.stringify(status)};\n`);
+}
+
+async function handleSyncFailure(reason) {
+	const allowDevelopmentFallback = process.env.npm_lifecycle_event === 'predev'
+		&& process.env.NOTION_ALLOW_LOCAL_FALLBACK === 'true';
+	if (allowDevelopmentFallback) {
+		try {
+			await access(generatedFile);
+		} catch {
+			await writeGeneratedProjects([]);
+		}
+		await writeSyncStatus('development-fallback');
+		console.warn(`Notion sync unavailable: ${reason}. Using local fallback projects for development only.`);
+		return;
+	}
+	await writeSyncStatus('failed');
+	throw new Error(`Notion sync failed; the build must stop to avoid publishing incomplete content. ${reason}`);
 }
 
 const headers = token ? {
@@ -59,7 +78,7 @@ function validateSchema(properties) {
 		Year: { type: 'number' },
 		Client: { type: 'rich_text' },
 		Description: { type: 'rich_text' },
-		Cover: { type: 'files' },
+		Cover: { type: 'files', required: true },
 	};
 
 	for (const [name, expectation] of Object.entries(expected)) {
@@ -223,8 +242,8 @@ function countCachedPageMedia(blocks) {
 		if (block.type === 'image') return count + Number(block.image.src.startsWith('/notion-covers/'));
 		if (block.type === 'image-row') return count + block.images.filter((image) => image.src.startsWith('/notion-covers/')).length;
 		if (block.type === 'video') return count + Number(block.url.startsWith('/notion-covers/'));
-		if (block.type === 'callout') return count + countCachedPageMedia(block.children ?? []);
-		if (block.type === 'columns') return count + block.columns.reduce((columnCount, column) => columnCount + countCachedPageMedia(column), 0);
+		if (block.type === 'columns') return count + block.columns.reduce((columnCount, column) => columnCount + countCachedPageMedia(column.blocks), 0);
+		if ('children' in block) return count + countCachedPageMedia(block.children ?? []);
 		return count;
 	}, 0);
 }
@@ -242,13 +261,14 @@ async function normalizeImage(pageId, block, key) {
 			src = safeHttpUrl(image.external?.url ?? '');
 		}
 	} catch (error) {
-		console.warn(`Could not cache a page image: ${error.message}`);
+		throw new Error(`Critical image retrieval failed: ${error.message}`);
 	}
-	if (!src) return undefined;
+	if (!src) throw new Error('Critical image retrieval failed: the image has no usable source.');
 	return {
 		src,
 		...(file?.name ? { alt: file.name } : {}),
 		...(caption ? { caption } : {}),
+		...(image.caption?.length ? { captionRuns: normalizeRichText(image.caption) } : {}),
 	};
 }
 
@@ -268,24 +288,51 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 				case 'heading_3':
 				case 'heading_4': {
 					const text = textValue(data.rich_text);
-					if (text) content.push({ type: 'heading', level: Number(block.type.at(-1)), text, runs: normalizeRichText(data.rich_text) });
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					if (text || children.length) content.push({ type: 'heading', level: Number(block.type.at(-1)), text, children, runs: normalizeRichText(data.rich_text) });
 					break;
 				}
 				case 'paragraph': {
 					const text = textValue(data.rich_text);
-					if (text) content.push({ type: 'paragraph', text, runs: normalizeRichText(data.rich_text) });
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					if (text || children.length) content.push({ type: 'paragraph', text, children, runs: normalizeRichText(data.rich_text) });
 					break;
 				}
 				case 'bulleted_list_item':
 				case 'numbered_list_item': {
 					const text = textValue(data.rich_text);
-					if (text) content.push({ type: 'list-item', ordered: block.type === 'numbered_list_item', text, runs: normalizeRichText(data.rich_text) });
-					if (block.has_children) content.push(...await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel));
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					if (text || children.length) content.push({ type: 'list-item', ordered: block.type === 'numbered_list_item', text, children, runs: normalizeRichText(data.rich_text) });
+					break;
+				}
+				case 'to_do': {
+					const text = textValue(data.rich_text);
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					content.push({ type: 'to-do', text, checked: data.checked === true, children, runs: normalizeRichText(data.rich_text) });
+					break;
+				}
+				case 'toggle': {
+					const text = textValue(data.rich_text);
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					content.push({ type: 'toggle', text, children, runs: normalizeRichText(data.rich_text) });
 					break;
 				}
 				case 'quote': {
 					const text = textValue(data.rich_text);
-					if (text) content.push({ type: 'quote', text, runs: normalizeRichText(data.rich_text) });
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					if (text || children.length) content.push({ type: 'quote', text, children, runs: normalizeRichText(data.rich_text) });
 					break;
 				}
 				case 'callout': {
@@ -306,16 +353,31 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 					const columns = await retrieveChildren(block.id);
 					const columnContents = [];
 					for (const column of columns) {
-						try {
-							const children = await retrieveChildren(column.id);
-							columnContents.push(await normalizePageBlocks(pageId, children, warningLabel));
-						} catch (error) {
-							console.warn(`Could not read a nested column in ${warningLabel}: ${error.message}`);
-							columnContents.push([]);
-						}
+						const children = await retrieveChildren(column.id);
+						columnContents.push({
+							blocks: await normalizePageBlocks(pageId, children, warningLabel),
+							...(Number.isFinite(column.column?.width_ratio) ? { widthRatio: column.column.width_ratio } : {}),
+						});
 					}
-					if (columnContents.some((column) => column.length > 0)) {
-						content.push({ type: 'columns', columns: columnContents });
+					if (columnContents.length > 0) {
+						const measuredRatios = columnContents.filter((column) => Number.isFinite(column.widthRatio) && column.widthRatio > 0);
+						const measuredTotal = measuredRatios.reduce((sum, column) => sum + column.widthRatio, 0);
+						const canUseRatios = measuredRatios.length > 0 && measuredTotal <= 1.001;
+						const missingCount = columnContents.length - measuredRatios.length;
+						const inferredRatio = canUseRatios && missingCount > 0
+							? Math.max(0, 1 - measuredTotal) / missingCount
+							: 0;
+						const widthRatios = columnContents.map((column) =>
+							Number.isFinite(column.widthRatio) && column.widthRatio > 0
+								? column.widthRatio / (measuredTotal > 0 ? measuredTotal + inferredRatio * missingCount : 1)
+								: inferredRatio,
+						);
+						content.push({
+							type: 'columns',
+							columns: canUseRatios
+								? columnContents.map((column, index) => ({ ...column, widthRatio: widthRatios[index] }))
+								: columnContents.map(({ blocks }) => ({ blocks })),
+						});
 					}
 					break;
 				}
@@ -325,13 +387,14 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 				}
 				case 'video': {
 					const rawUrl = fileSource(data);
-					if (!rawUrl) break;
+					if (!rawUrl) throw new Error('Critical video retrieval failed: the block has no usable source.');
 					if (data.type === 'file') {
 						const url = await cacheNotionFile(pageId, `video-${block.id}`, data, 'video');
-						if (url) content.push({ type: 'video', url, title: textValue(data.caption ?? []) || 'Project video' });
+						if (!url) throw new Error('Critical video retrieval failed: the Notion file has no usable source.');
+						content.push({ type: 'video', url, title: textValue(data.caption ?? []) || 'Project video' });
 					} else {
 						const url = safeHttpUrl(rawUrl);
-						if (!url) break;
+						if (!url) throw new Error('Critical video retrieval failed: the external URL is invalid.');
 						const embedUrl = safeVideoEmbedUrl(url);
 						content.push(embedUrl
 							? { type: 'video', url, embedUrl, title: textValue(data.caption ?? []) || 'Project video' }
@@ -341,11 +404,33 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 				}
 				case 'embed': {
 					const url = safeHttpUrl(data.url ?? '');
-					if (!url) break;
+					if (!url) {
+						console.warn(`Unsupported Notion embed with an invalid URL in ${warningLabel}; rendering a fallback.`);
+						content.push({ type: 'unsupported', blockType: 'embed' });
+						break;
+					}
 					const embedUrl = safeVideoEmbedUrl(url);
 					content.push(embedUrl
 						? { type: 'video', url, embedUrl, title: 'Embedded video' }
 						: { type: 'link', url, label: 'Open embedded content' });
+					break;
+				}
+				case 'code': {
+					const text = textValue(data.rich_text);
+					content.push({ type: 'code', text, language: data.language });
+					break;
+				}
+				case 'table': {
+					const tableRows = await retrieveChildren(block.id);
+					const rows = [];
+					for (const row of tableRows) {
+						if (row.type !== 'table_row') continue;
+						rows.push((row.table_row?.cells ?? []).map((cell) => ({
+							text: textValue(cell),
+							runs: normalizeRichText(cell),
+						})));
+					}
+					content.push({ type: 'table', rows, hasColumnHeader: data.has_column_header, hasRowHeader: data.has_row_header });
 					break;
 				}
 				case 'bookmark':
@@ -355,31 +440,30 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 					break;
 				}
 				default: {
-					console.warn(`Unsupported Notion block type "${block.type}" in ${warningLabel}; preserving readable child content where available.`);
-					if (block.has_children) {
-						content.push(...await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel));
-					}
+					const blockType = block.type === 'unsupported' ? data.block_type ?? block.type : block.type;
+					const richText = data.rich_text ?? data.title ?? data.caption ?? [];
+					const text = textValue(richText);
+					const children = block.has_children
+						? await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel)
+						: [];
+					console.warn(`Unsupported Notion block type "${blockType}" in ${warningLabel}; rendering a fallback and preserving readable child content.`);
+					content.push({ type: 'unsupported', blockType, ...(text ? { text, runs: normalizeRichText(richText) } : {}), children });
 				}
 			}
 		} catch (error) {
-			console.warn(`Could not read ${block.type} block in ${warningLabel}: ${error.message}`);
+			throw new Error(`Failed to read ${block.type} block in ${warningLabel}: ${error.message}`);
 		}
 	}
 	return content;
 }
 
 async function retrievePageContent(pageId, title) {
-	try {
-		const blocks = await retrieveChildren(pageId);
-		return await normalizePageBlocks(pageId, blocks, `"${title}"`);
-	} catch (error) {
-		console.warn(`Could not read page content for "${title}"; using the Cover gallery fallback. ${error.message}`);
-		return [];
-	}
+	const blocks = await retrieveChildren(pageId);
+	return await normalizePageBlocks(pageId, blocks, `"${title}"`);
 }
 
 if (!token) {
-	await useLocalFallback('NOTION_API_KEY is missing. Add it to .env.local or the build environment to enable CMS content.');
+	await handleSyncFailure('NOTION_API_KEY is missing. Add it to .env.local or the build environment to enable CMS content.');
 } else {
 	try {
 const database = await requestNotion(`/databases/${databaseId}`);
@@ -402,20 +486,21 @@ const projects = [];
 for (const page of publishedPages) {
 	const properties = page.properties ?? {};
 	const title = titleValue(properties.Name);
-	if (!title) continue;
+	if (!title) throw new Error(`A Published project is missing its Name title (page ${page.id}).`);
 
 	const coverFiles = properties.Cover?.files ?? [];
+	if (coverFiles.length === 0) throw new Error(`Published project "${title}" is missing its Cover file.`);
 	const coverGallery = [];
 	for (const [fileIndex, file] of coverFiles.entries()) {
+		let image;
 		try {
-			const image = await cacheNotionFile(page.id, `cover-${fileIndex}`, file, 'image');
-			if (image) {
-				coverGallery.push(image);
-				cachedCovers += 1;
-			}
+			image = await cacheNotionFile(page.id, `cover-${fileIndex}`, file, 'image');
 		} catch (error) {
-			console.warn(`Could not cache Cover image ${fileIndex + 1} for "${title}": ${error.message}`);
+			throw new Error(`Critical Cover image retrieval failed for "${title}": ${error.message}`);
 		}
+		if (!image) throw new Error(`Critical Cover image ${fileIndex + 1} for "${title}" has no usable source.`);
+		coverGallery.push(image);
+		cachedCovers += 1;
 	}
 
 	const discipline = (properties.Discipline?.multi_select ?? [])
@@ -427,7 +512,7 @@ for (const page of publishedPages) {
 	const client = richTextValue(properties.Client) || undefined;
 	const description = richTextValue(properties.Description) || undefined;
 	const content = await retrievePageContent(page.id, title);
-		cachedPageMedia += countCachedPageMedia(content);
+	cachedPageMedia += countCachedPageMedia(content);
 
 	projects.push({
 		slug: createProjectSlug(title),
@@ -446,14 +531,15 @@ for (const page of publishedPages) {
 }
 
 assertUniqueProjectSlugs(projects);
+if (projects.length === 0) {
+	throw new Error('The Works data source returned no Published projects; refusing to replace the last valid content set.');
+}
 
 await writeGeneratedProjects(projects);
+await writeSyncStatus('synced');
 
 const featuredCount = projects.filter((project) => project.featured).length;
 console.log(`Notion sync complete: ${projects.length} published project(s), ${featuredCount} featured, ${cachedCovers} Cover image(s) and ${cachedPageMedia} page-content media file(s) cached.`);
-if (projects.length === 0) {
-	console.warn('No published Notion projects were found; the site will use local fallback projects from src/data/projects.ts.');
-}
 if (featuredCount !== 2) {
 	const featuredTitles = projects.filter((project) => project.featured).map((project) => project.title);
 	console.warn(
@@ -462,6 +548,6 @@ if (featuredCount !== 2) {
 	);
 }
 	} catch (error) {
-		await useLocalFallback(error instanceof Error ? error.message : String(error));
+		await handleSyncFailure(error instanceof Error ? error.message : String(error));
 	}
 }
