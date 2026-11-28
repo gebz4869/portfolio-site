@@ -1,18 +1,39 @@
 ---
 import type { ProjectContentBlock } from '../lib/project-types';
+import ProjectRichText from './ProjectRichText.astro';
+import InstagramLink from './InstagramLink.astro';
 
 type Props = {
 	blocks: ProjectContentBlock[];
 	projectTitle: string;
+	openingInstagram?: { href: string; label: string };
+	isRoot?: boolean;
 };
 
-const { blocks, projectTitle } = Astro.props;
+const { blocks, projectTitle, openingInstagram, isRoot = true } = Astro.props;
+const openingHeadingIndex = isRoot ? blocks.findIndex((block) => block.type === 'heading' && block.level === 2) : -1;
+let openingQuoteEndIndex = -1;
+if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote') {
+	openingQuoteEndIndex = openingHeadingIndex + 1;
+	while (blocks[openingQuoteEndIndex + 1]?.type === 'quote') openingQuoteEndIndex += 1;
+}
 ---
 
 {blocks.length > 0 && (
 	<div class="project-content" aria-label={`${projectTitle} project content`}>
 		{blocks.map((block, index) => (
-			<div class:list={['project-content__block', `project-content__block--${block.type}`]}>
+			<div class:list={[
+				'project-content__block',
+				`project-content__block--${block.type}`,
+				block.type === 'heading' && `project-content__block--heading-level-${block.level}`,
+				index === openingHeadingIndex && 'project-content__block--opening-heading',
+				index > openingHeadingIndex && index <= openingQuoteEndIndex && 'project-content__block--opening-quote',
+				index === openingQuoteEndIndex && 'project-content__block--opening-quote-end',
+				index === openingQuoteEndIndex && blocks[index + 1]?.type === 'heading' && [3, 4].includes(blocks[index + 1].level) && 'project-content__block--opening-quote-before-section',
+				index === openingHeadingIndex - 1 && 'project-content__block--before-opening-heading',
+				block.type === 'heading' && [3, 4].includes(block.level) && index > 0 && 'project-content__block--section-heading',
+				blocks[index + 1]?.type === 'heading' && [3, 4].includes(blocks[index + 1].level) && 'project-content__block--before-section-heading',
+			]}>
 				{block.type === 'columns' && (
 					<div
 						class:list={['project-content__columns', block.columns.length > 2 && 'project-content__columns--wide']}
@@ -20,7 +41,7 @@ const { blocks, projectTitle } = Astro.props;
 					>
 						{block.columns.map((column) => (
 							<div class="project-content__column">
-								<Astro.self blocks={column} projectTitle={projectTitle} />
+							<Astro.self blocks={column} projectTitle={projectTitle} isRoot={false} />
 							</div>
 						))}
 					</div>
@@ -44,10 +65,28 @@ const { blocks, projectTitle } = Astro.props;
 					</div>
 				)}
 
-				{block.type === 'heading' && block.level === 1 && <h2 class="project-content__heading">{block.text}</h2>}
-				{block.type === 'heading' && block.level === 2 && <h3 class="project-content__heading">{block.text}</h3>}
-				{block.type === 'heading' && block.level === 3 && <h4 class="project-content__heading">{block.text}</h4>}
-				{block.type === 'paragraph' && <p class="project-content__paragraph">{block.text}</p>}
+				{block.type === 'heading' && block.level === 1 && <h2 class="project-content__heading"><ProjectRichText text={block.text} runs={block.runs} /></h2>}
+				{block.type === 'heading' && block.level === 2 && <h3 class="project-content__heading project-content__heading--level-2">{block.text}</h3>}
+				{block.type === 'heading' && block.level === 3 && <h4 class="project-content__heading project-content__heading--level-3">{block.text}</h4>}
+				{block.type === 'heading' && block.level === 4 && <h5 class="project-content__heading project-content__heading--level-4">{block.text}</h5>}
+				{block.type === 'paragraph' && <p class="project-content__paragraph"><ProjectRichText text={block.text} runs={block.runs} /></p>}
+				{block.type === 'quote' && (
+					<>
+						<blockquote class:list={['project-content__quote', index > openingHeadingIndex && index <= openingQuoteEndIndex && 'project-content__quote--opening']}>
+							<ProjectRichText text={block.text} runs={block.runs} />
+						</blockquote>
+						{index === openingQuoteEndIndex && openingInstagram && <InstagramLink href={openingInstagram.href} label={openingInstagram.label} />}
+					</>
+				)}
+				{block.type === 'callout' && (
+					<aside class:list={['project-content__callout', projectTitle === 'Gelar Budaya' && 'project-content__callout--notion']}>
+						{block.icon && <span class="project-content__callout-icon" aria-hidden="true">{block.icon}</span>}
+						{block.text && <div class="project-content__callout-label"><ProjectRichText text={block.text} runs={block.runs} /></div>}
+						{block.children && block.children.length > 0 && <Astro.self blocks={block.children} projectTitle={projectTitle} isRoot={false} />}
+					</aside>
+				)}
+				{block.type === 'list-item' && (block.ordered ? <ol class="project-content__list"><li><ProjectRichText text={block.text} runs={block.runs} /></li></ol> : <ul class="project-content__list"><li><ProjectRichText text={block.text} runs={block.runs} /></li></ul>)}
+				{block.type === 'divider' && <hr class="project-content__divider" />}
 
 				{block.type === 'video' && (
 					<div class="project-content__video">
@@ -68,17 +107,13 @@ const { blocks, projectTitle } = Astro.props;
 				</div>
 				)}
 
-				{block.type === 'link' && (
-					<p class:list={['project-content__link', block.url === 'https://www.instagram.com/getadoubletake/' && 'project-content__link--instagram']}>
+				{block.type === 'link' && (block.url === 'https://www.instagram.com/getadoubletake/' || block.url === 'https://www.instagram.com/ans.ein/') && (
+					<InstagramLink href={block.url} label={block.label} />
+				)}
+				{block.type === 'link' && block.url !== 'https://www.instagram.com/getadoubletake/' && block.url !== 'https://www.instagram.com/ans.ein/' && (
+					<p class="project-content__link">
 						<a href={block.url} target="_blank" rel="noopener noreferrer">
-							{block.url === 'https://www.instagram.com/getadoubletake/' && (
-								<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-									<rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="1.7" />
-									<circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7" />
-									<circle cx="17.5" cy="6.8" r="1" fill="currentColor" />
-								</svg>
-							)}
-							{block.label}{block.url !== 'https://www.instagram.com/getadoubletake/' && <span aria-hidden="true">↗</span>}
+							{block.label}<span aria-hidden="true">↗</span>
 						</a>
 					</p>
 				)}
@@ -101,13 +136,69 @@ const { blocks, projectTitle } = Astro.props;
 	.project-content__block--video { margin-bottom: clamp(28px, 4vw, 48px); }
 	.project-content__block--heading,
 	.project-content__block--paragraph,
-	.project-content__block--link {
-		width: min(100%, var(--project-copy-width, 820px));
-		margin-inline: auto;
-		padding-inline: var(--project-copy-gutter, clamp(0px, 2vw, 24px));
+	.project-content__block--link,
+	.project-content__block--list-item {
+		width: 100%;
+		margin-inline: 0;
+		padding-inline: 0;
 	}
 	.project-content__block--heading { margin-bottom: 8px; }
 	.project-content__block--paragraph { margin-bottom: 18px; }
+	.project-content__block--quote { width: min(100%, var(--project-copy-width, 820px)); margin: 0 auto 18px; padding-inline: var(--project-copy-gutter, clamp(0px, 2vw, 24px)); }
+	.project-content__block--before-opening-heading,
+	.project-content__block--before-section-heading { margin-bottom: 0; }
+	.project-content__block--opening-heading {
+		width: min(100%, var(--project-copy-width, 820px));
+		margin: clamp(24px, 3.5vw, 44px) auto 0;
+		padding-inline: var(--project-copy-gutter, clamp(0px, 2vw, 24px));
+	}
+	.project-content__block--opening-quote { margin-bottom: clamp(18px, 2.2vw, 28px); }
+	.project-content__block--opening-quote-end { margin-bottom: clamp(44px, 6vw, 72px); }
+	.project-content__block--opening-quote-before-section { margin-bottom: 0; }
+	.project-content__block--section-heading,
+	.project-content__block--heading-level-3,
+	.project-content__block--heading-level-4 { width: 100%; margin-inline: 0; padding-inline: 0; }
+	.project-content__block--section-heading { margin-top: clamp(28px, 4vw, 44px); }
+	.project-content__block--heading-level-3,
+	.project-content__block--heading-level-4 { margin-bottom: 0; }
+	.project-content__quote { margin: 0; padding-left: 18px; border-left: 2px solid var(--color-sage); color: var(--color-muted); font-family: inherit; font-size: 24px; line-height: var(--type-body-line); text-align: left; }
+	.project-content__quote--opening { padding-left: 0; border-left: 0; }
+	.project-content__callout {
+		width: 100%;
+		margin: 0 0 clamp(24px, 3vw, 36px);
+		padding-inline: 0;
+	}
+	.project-content__callout {
+		padding-block: clamp(12px, 2vw, 20px);
+		border-block: 1px solid var(--color-sage);
+		color: var(--color-muted);
+		font-size: 24px;
+		line-height: var(--type-body-line);
+	}
+	.project-content__callout--notion {
+		padding: clamp(18px, 2.6vw, 32px);
+		border: 1px solid color-mix(in srgb, var(--color-ink) 10%, var(--color-paper));
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--color-ink) 4%, var(--color-paper));
+		white-space: pre-wrap;
+	}
+	.project-content__callout .project-content { margin-top: 12px; }
+	.project-content__callout .project-content__heading {
+		font-family: inherit;
+		font-size: inherit;
+		font-weight: inherit;
+		letter-spacing: 0;
+		line-height: inherit;
+		text-wrap: initial;
+	}
+	.project-content__callout-label {
+		font-size: 24px;
+		line-height: var(--type-body-line);
+	}
+	.project-content__callout-icon { margin-right: 8px; }
+	.project-content__block--opening-quote-end .instagram-link { margin-top: clamp(14px, 2vw, 20px); }
+	.project-content__list { margin: 0; padding-left: 1.4em; color: var(--color-muted); font-size: 24px; line-height: var(--type-body-line); }
+	.project-content__divider { width: min(calc(100% - 48px), 820px); margin: 24px auto; border: 0; border-top: 1px solid var(--color-sage); }
 	.project-content__block--link { margin-bottom: 24px; }
 	.project-content__figure { margin: 0; }
 	.project-content__figure img { display: block; width: 100%; height: auto; background: #e8e6dc; }
@@ -144,12 +235,22 @@ const { blocks, projectTitle } = Astro.props;
 		letter-spacing: -0.04em;
 		line-height: var(--type-h3-line);
 		text-wrap: balance;
+		text-align: left;
 	}
 
 	.project-content__heading:is(h3, h4) {
 		font-size: var(--type-h3-size);
 		font-weight: var(--type-h3-weight);
 		line-height: var(--type-h3-line);
+	}
+	.project-content__heading--level-2 { font-weight: var(--type-h3-weight); }
+	.project-content__heading--level-3 { font-weight: 400; }
+	.project-content__heading--level-4 {
+		font-family: inherit;
+		font-size: 24px;
+		font-weight: 700;
+		letter-spacing: 0;
+		line-height: var(--type-body-line);
 	}
 
 	.project-content__paragraph {
@@ -192,6 +293,10 @@ const { blocks, projectTitle } = Astro.props;
 		.project-content__row { gap: 10px; }
 		.project-content__columns--wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		.project-content__paragraph { font-size: var(--type-body-size); }
+		.project-content__quote,
+		.project-content__callout,
+		.project-content__callout-label,
+		.project-content__heading--level-4 { font-size: var(--type-body-size); }
 	}
 
 	@media (max-width: 560px) {

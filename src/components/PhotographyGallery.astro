@@ -1,17 +1,25 @@
 ---
 import type { ProjectContentBlock } from '../lib/project-types';
+import ProjectRichText from './ProjectRichText.astro';
 
 type Props = {
 	blocks: ProjectContentBlock[];
 	projectTitle: string;
 	nested?: boolean;
 	leftAligned?: boolean;
+	isRoot?: boolean;
 };
 
-const { blocks, projectTitle, nested = false, leftAligned = false } = Astro.props;
+const { blocks, projectTitle, nested = false, leftAligned = false, isRoot = true } = Astro.props;
 const graduationIndex = blocks.findIndex(
 	(block) => block.type === 'heading' && block.text.trim().toLowerCase() === 'graduation',
 );
+const openingHeadingIndex = isRoot ? blocks.findIndex((block) => block.type === 'heading' && block.level === 2) : -1;
+let openingQuoteEndIndex = -1;
+if (openingHeadingIndex >= 0 && blocks[openingHeadingIndex + 1]?.type === 'quote') {
+	openingQuoteEndIndex = openingHeadingIndex + 1;
+	while (blocks[openingQuoteEndIndex + 1]?.type === 'quote') openingQuoteEndIndex += 1;
+}
 ---
 
 {blocks.length > 0 && (
@@ -22,7 +30,19 @@ const graduationIndex = blocks.findIndex(
 		{blocks.map((block, index) => {
 			const blockIsLeftAligned = leftAligned || (graduationIndex >= 0 && index >= graduationIndex);
 			return (
-			<div class:list={['photography-gallery__block', `photography-gallery__block--${block.type}`, blockIsLeftAligned && 'photography-gallery__block--left-aligned']}>
+			<div class:list={[
+				'photography-gallery__block',
+				`photography-gallery__block--${block.type}`,
+				block.type === 'heading' && `photography-gallery__block--heading-level-${block.level}`,
+				blockIsLeftAligned && 'photography-gallery__block--left-aligned',
+				index === openingHeadingIndex && 'photography-gallery__block--opening-heading',
+				index > openingHeadingIndex && index <= openingQuoteEndIndex && 'photography-gallery__block--opening-quote',
+				index === openingQuoteEndIndex && 'photography-gallery__block--opening-quote-end',
+				index === openingQuoteEndIndex && blocks[index + 1]?.type === 'heading' && [3, 4].includes(blocks[index + 1].level) && 'photography-gallery__block--opening-quote-before-section',
+				index === openingHeadingIndex - 1 && 'photography-gallery__block--before-opening-heading',
+				block.type === 'heading' && [3, 4].includes(block.level) && index > 0 && 'photography-gallery__block--section-heading',
+				blocks[index + 1]?.type === 'heading' && [3, 4].includes(blocks[index + 1].level) && 'photography-gallery__block--before-section-heading',
+			]}>
 				{block.type === 'image' && (
 					<figure class="photography-gallery__item">
 						<img
@@ -56,16 +76,18 @@ const graduationIndex = blocks.findIndex(
 					>
 						{block.columns.map((column) => (
 							<div class="photography-gallery__column">
-								<Astro.self blocks={column} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} />
+							<Astro.self blocks={column} projectTitle={projectTitle} nested leftAligned={blockIsLeftAligned} isRoot={false} />
 							</div>
 						))}
 					</div>
 				)}
 
 				{block.type === 'heading' && block.level === 1 && <h2 class="photography-gallery__heading">{block.text}</h2>}
-				{block.type === 'heading' && block.level === 2 && <h3 class="photography-gallery__heading photography-gallery__heading--sub">{block.text}</h3>}
-				{block.type === 'heading' && block.level === 3 && <h4 class="photography-gallery__heading photography-gallery__heading--minor">{block.text}</h4>}
-				{block.type === 'paragraph' && <p class="photography-gallery__paragraph">{block.text}</p>}
+				{block.type === 'heading' && block.level === 2 && <h3 class="photography-gallery__heading photography-gallery__heading--sub photography-gallery__heading--level-2">{block.text}</h3>}
+				{block.type === 'heading' && block.level === 3 && <h4 class="photography-gallery__heading photography-gallery__heading--minor photography-gallery__heading--level-3">{block.text}</h4>}
+				{block.type === 'heading' && block.level === 4 && <h5 class="photography-gallery__heading photography-gallery__heading--minor photography-gallery__heading--level-4">{block.text}</h5>}
+				{block.type === 'paragraph' && <p class="photography-gallery__paragraph"><ProjectRichText text={block.text} runs={block.runs} /></p>}
+				{block.type === 'quote' && <blockquote class:list={['photography-gallery__quote', index > openingHeadingIndex && index <= openingQuoteEndIndex && 'photography-gallery__quote--opening']}><ProjectRichText text={block.text} runs={block.runs} /></blockquote>}
 			</div>
 			);
 		})}
@@ -96,10 +118,25 @@ const graduationIndex = blocks.findIndex(
 	.photography-gallery__block--paragraph { grid-column: 1 / -1; }
 	.photography-gallery__block--heading,
 	.photography-gallery__block--paragraph {
+		width: 100%;
+		margin-inline: 0;
+		padding-inline: 0;
+	}
+	.photography-gallery__block--before-opening-heading,
+	.photography-gallery__block--before-section-heading { margin-bottom: 0; }
+	.photography-gallery__block--opening-heading {
 		width: min(100%, var(--project-copy-width, 820px));
-		margin-inline: auto;
+		margin: clamp(24px, 3.5vw, 44px) auto 0;
 		padding-inline: var(--project-copy-gutter, clamp(0px, 2vw, 24px));
 	}
+	.photography-gallery__block--opening-quote { margin-bottom: clamp(18px, 2.2vw, 28px); }
+	.photography-gallery__block--opening-quote-end { margin-bottom: clamp(44px, 6vw, 72px); }
+	.photography-gallery__block--opening-quote-before-section { margin-bottom: 0; }
+	.photography-gallery__block--heading-level-3,
+	.photography-gallery__block--heading-level-4 { width: 100%; margin-inline: 0; padding-inline: 0; }
+	.photography-gallery__block--heading-level-3,
+	.photography-gallery__block--heading-level-4 { margin-bottom: 14px; }
+	.photography-gallery__block--section-heading { margin-top: clamp(28px, 4vw, 44px); }
 	.photography-gallery--nested .photography-gallery__block { width: 100%; }
 
 	.photography-gallery__item { min-width: 0; margin: 0; }
@@ -122,7 +159,6 @@ const graduationIndex = blocks.findIndex(
 	.photography-gallery__image-row { --column-count: 2; }
 	.photography-gallery__column { min-width: 0; }
 
-	.photography-gallery__block--heading:not(:first-child) { margin-top: clamp(16px, 2.5vw, 30px); }
 	.photography-gallery__heading {
 		margin: 0;
 		color: var(--color-ink);
@@ -140,6 +176,24 @@ const graduationIndex = blocks.findIndex(
 		font-weight: var(--type-h3-weight);
 		line-height: var(--type-h3-line);
 	}
+	.photography-gallery__heading--level-2 { font-weight: var(--type-h3-weight); }
+	.photography-gallery__heading--level-3 { font-weight: 400; }
+	.photography-gallery__heading--level-4 {
+		font-family: inherit;
+		font-size: 24px;
+		font-weight: 700;
+		letter-spacing: 0;
+		line-height: var(--type-body-line);
+	}
+	.photography-gallery__quote {
+		width: min(100%, var(--project-copy-width, 820px));
+		margin: 0 auto 18px;
+		padding-inline: var(--project-copy-gutter, clamp(0px, 2vw, 24px));
+		color: var(--color-muted);
+		font-size: 24px;
+		line-height: var(--type-body-line);
+	}
+	.photography-gallery__quote--opening { margin-bottom: 0; }
 
 	.photography-gallery__paragraph {
 		margin: 0;
@@ -162,6 +216,8 @@ const graduationIndex = blocks.findIndex(
 		.photography-gallery { gap: 10px; }
 		.photography-gallery__columns--wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		.photography-gallery__paragraph { font-size: var(--type-body-size); }
+		.photography-gallery__quote,
+		.photography-gallery__heading--level-4 { font-size: var(--type-body-size); }
 	}
 
 	@media (max-width: 540px) {

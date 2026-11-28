@@ -89,6 +89,22 @@ function textValue(parts = []) {
 	return parts.map((part) => part.plain_text ?? part.text?.content ?? '').join('').trim();
 }
 
+function normalizeRichText(parts = []) {
+	return parts.map((part) => {
+		const annotations = part.annotations ?? {};
+		const href = safeHttpUrl(part.href ?? part.text?.link?.url ?? '');
+		return {
+			text: part.plain_text ?? part.text?.content ?? '',
+			...(href ? { href } : {}),
+			...(annotations.bold ? { bold: true } : {}),
+			...(annotations.italic ? { italic: true } : {}),
+			...(annotations.underline ? { underline: true } : {}),
+			...(annotations.strikethrough ? { strikethrough: true } : {}),
+			...(annotations.code ? { code: true } : {}),
+		};
+	}).filter((part) => part.text);
+}
+
 function safeHttpUrl(value) {
 	try {
 		const url = new URL(value);
@@ -108,6 +124,8 @@ function extensionFor(contentType, sourceUrl, kind) {
 	const mimeExtensions = {
 		'image/avif': 'avif',
 		'image/gif': 'gif',
+		'image/heic': 'heic',
+		'image/heif': 'heif',
 		'image/jpeg': 'jpg',
 		'image/png': 'png',
 		'image/svg+xml': 'svg',
@@ -119,7 +137,7 @@ function extensionFor(contentType, sourceUrl, kind) {
 	};
 	if (mimeExtensions[contentType]) return mimeExtensions[contentType];
 	const urlExtension = path.extname(new URL(sourceUrl).pathname).slice(1).toLowerCase();
-	const imageExtensions = ['avif', 'gif', 'jpg', 'jpeg', 'png', 'svg', 'webp'];
+	const imageExtensions = ['avif', 'gif', 'heic', 'heif', 'jpg', 'jpeg', 'png', 'svg', 'webp'];
 	const videoExtensions = ['mp4', 'webm', 'ogv', 'mov'];
 	return (kind === 'image' ? imageExtensions : videoExtensions).includes(urlExtension)
 		? urlExtension
@@ -205,6 +223,7 @@ function countCachedPageMedia(blocks) {
 		if (block.type === 'image') return count + Number(block.image.src.startsWith('/notion-covers/'));
 		if (block.type === 'image-row') return count + block.images.filter((image) => image.src.startsWith('/notion-covers/')).length;
 		if (block.type === 'video') return count + Number(block.url.startsWith('/notion-covers/'));
+		if (block.type === 'callout') return count + countCachedPageMedia(block.children ?? []);
 		if (block.type === 'columns') return count + block.columns.reduce((columnCount, column) => columnCount + countCachedPageMedia(column), 0);
 		return count;
 	}, 0);
@@ -246,14 +265,41 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 				}
 				case 'heading_1':
 				case 'heading_2':
-				case 'heading_3': {
+				case 'heading_3':
+				case 'heading_4': {
 					const text = textValue(data.rich_text);
-					if (text) content.push({ type: 'heading', level: Number(block.type.at(-1)), text });
+					if (text) content.push({ type: 'heading', level: Number(block.type.at(-1)), text, runs: normalizeRichText(data.rich_text) });
 					break;
 				}
 				case 'paragraph': {
 					const text = textValue(data.rich_text);
-					if (text) content.push({ type: 'paragraph', text });
+					if (text) content.push({ type: 'paragraph', text, runs: normalizeRichText(data.rich_text) });
+					break;
+				}
+				case 'bulleted_list_item':
+				case 'numbered_list_item': {
+					const text = textValue(data.rich_text);
+					if (text) content.push({ type: 'list-item', ordered: block.type === 'numbered_list_item', text, runs: normalizeRichText(data.rich_text) });
+					if (block.has_children) content.push(...await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel));
+					break;
+				}
+				case 'quote': {
+					const text = textValue(data.rich_text);
+					if (text) content.push({ type: 'quote', text, runs: normalizeRichText(data.rich_text) });
+					break;
+				}
+				case 'callout': {
+					const text = textValue(data.rich_text);
+					const icon = data.icon?.type === 'emoji' ? data.icon.emoji : undefined;
+					let children = [];
+					if (block.has_children) children = await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel);
+					if (text || icon || children.length) {
+						content.push({ type: 'callout', text, icon, children, runs: normalizeRichText(data.rich_text) });
+					}
+					break;
+				}
+				case 'divider': {
+					content.push({ type: 'divider' });
 					break;
 				}
 				case 'column_list': {
@@ -309,6 +355,7 @@ async function normalizePageBlocks(pageId, blocks, warningLabel) {
 					break;
 				}
 				default: {
+					console.warn(`Unsupported Notion block type "${block.type}" in ${warningLabel}; preserving readable child content where available.`);
 					if (block.has_children) {
 						content.push(...await normalizePageBlocks(pageId, await retrieveChildren(block.id), warningLabel));
 					}
@@ -375,6 +422,7 @@ for (const page of publishedPages) {
 		.map((item) => item.name)
 		.filter(Boolean);
 	const workType = properties['Work Type']?.select?.name || undefined;
+	const status = properties.Status?.status?.name ?? properties.Status?.select?.name ?? undefined;
 	const year = properties.Year?.number ?? undefined;
 	const client = richTextValue(properties.Client) || undefined;
 	const description = richTextValue(properties.Description) || undefined;
@@ -386,6 +434,7 @@ for (const page of publishedPages) {
 		title,
 		discipline,
 		workType,
+		status,
 		year,
 		client,
 		description,

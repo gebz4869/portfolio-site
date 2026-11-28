@@ -1,0 +1,26 @@
+---
+import type { ProjectTextRun } from '../lib/project-types';
+
+type Props = {
+	text: string;
+	runs?: ProjectTextRun[];
+};
+
+const { text, runs } = Astro.props;
+const parts = runs?.length ? runs : [{ text }];
+---
+
+{parts.map((run) => (
+	<span class:list={['project-rich-text__run', run.bold && 'is-bold', run.italic && 'is-italic', run.underline && 'is-underline', run.strikethrough && 'is-strikethrough', run.code && 'is-code']}>
+		{run.href ? <a href={run.href} target="_blank" rel="noopener noreferrer">{run.text}</a> : run.text}
+	</span>
+))}
+
+<style>
+	.is-bold { font-weight: 700; }
+	.is-italic { font-style: italic; }
+	.is-underline { text-decoration: underline; text-underline-offset: 3px; }
+	.is-strikethrough { text-decoration: line-through; }
+	.is-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+	.project-rich-text__run a { color: inherit; text-decoration-color: var(--color-sage); text-underline-offset: 4px; }
+</style>

@@ -24,21 +24,28 @@ const linkedContent = project.slug === 'renew-playbook'
 				: block,
 		)
 		: [...content, { type: 'link' as const, url: 'https://ofw.sg/renew-playbooks/', label: 'Link to RENEW Playbook site' }]
-	: project.slug === 'double-take-branding'
-		? (() => {
-			const descriptionIndex = content.findIndex((block) => block.type === 'paragraph');
-			const instagramLink = { type: 'link' as const, url: 'https://www.instagram.com/getadoubletake/', label: 'getadoubletake' };
-			return descriptionIndex < 0
-				? [...content, instagramLink]
-				: content.flatMap((block, index) => index === descriptionIndex ? [block, instagramLink] : [block]);
-		})()
-		: content;
+	: content;
 function hasBlockType(blocks: ProjectContentBlock[], types: ProjectContentBlock['type'][]): boolean {
 	return blocks.some((block) =>
 		types.includes(block.type) ||
-		(block.type === 'columns' && block.columns.some((column) => hasBlockType(column, types))),
+		(block.type === 'columns' && block.columns.some((column) => hasBlockType(column, types))) ||
+		(block.type === 'callout' && hasBlockType(block.children ?? [], types)),
 	);
 }
+function hasUrl(blocks: ProjectContentBlock[], url: string): boolean {
+	return blocks.some((block) =>
+		(block.type === 'link' && block.url === url) ||
+		(block.type === 'columns' && block.columns.some((column) => hasUrl(column, url))) ||
+		(block.type === 'callout' && hasUrl(block.children ?? [], url)) ||
+		('runs' in block && block.runs?.some((run) => run.href === url)),
+	);
+}
+const instagramAccount = project.slug === 'ans-ein'
+	? { href: 'https://www.instagram.com/ans.ein/', label: 'ans.ein' }
+	: project.slug === 'double-take-branding'
+		? { href: 'https://www.instagram.com/getadoubletake/', label: 'getadoubletake' }
+		: undefined;
+const openingInstagram = instagramAccount && !hasUrl(content, instagramAccount.href) ? instagramAccount : undefined;
 const hasPhotographyImages = hasBlockType(content, ['image', 'image-row']);
 const openingHeading = layout !== 'photography' && content[0]?.type === 'heading' && content[0].level === 3
 	? content[0]
@@ -73,10 +80,10 @@ const visibleContent = project.slug === 'ans-ein'
 			hasPhotographyImages ? (
 				<PhotographyGallery blocks={visibleContent} projectTitle={project.title} />
 			) : (
-				visibleContent.length > 0 && <ProjectContent blocks={visibleContent} projectTitle={project.title} />
+			visibleContent.length > 0 && <ProjectContent blocks={visibleContent} projectTitle={project.title} openingInstagram={openingInstagram} />
 			)
 		) : (
-			visibleContent.length > 0 && <ProjectContent blocks={visibleContent} projectTitle={project.title} />
+			visibleContent.length > 0 && <ProjectContent blocks={visibleContent} projectTitle={project.title} openingInstagram={openingInstagram} />
 		)}
 
 		{project.slug === 'ans-ein' && <AnsEinVideos />}

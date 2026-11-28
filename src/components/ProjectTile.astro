@@ -1,0 +1,41 @@
+---
+import type { Project } from '../lib/project-types';
+
+type Props = { project: Project; eager?: boolean };
+const { project, eager = false } = Astro.props;
+---
+
+<a class="project-collage__item" href={`/work/${project.slug}/`} aria-label={`View ${project.title} project`}>
+	<img src={project.cover} alt={`${project.title} — ${project.discipline.join(', ')} project`} loading={eager ? 'eager' : 'lazy'} />
+	<span class="project-collage__overlay" aria-hidden="true">
+		<span class="project-collage__title">{project.title}</span>
+		{project.year && <span class="project-collage__year">{project.year}</span>}
+	</span>
+</a>
+
+<style>
+	.project-collage__item { position: relative; display: block; min-width: 0; overflow: hidden; line-height: 0; }
+	.project-collage__item img { display: block; width: 100%; height: auto; background: #efede7; }
+	.project-collage__overlay {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex-direction: column;
+		gap: 8px;
+		padding: clamp(16px, 3vw, 40px);
+		background: rgb(20 20 20 / 72%);
+		color: #fff;
+		line-height: 1.4;
+		text-align: center;
+		opacity: 0;
+		transition: opacity 180ms ease;
+	}
+	.project-collage__title { display: block; width: min(100%, 18ch); font-family: var(--landing-serif); font-size: clamp(22px, 3.2vw, 40px); font-weight: var(--type-h3-weight); line-height: 1.15; text-wrap: balance; }
+	.project-collage__year { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); letter-spacing: 0.1em; }
+	@media (hover: hover) and (pointer: fine) { .project-collage__item:hover .project-collage__overlay { opacity: 1; } }
+	.project-collage__item:focus-visible .project-collage__overlay,
+	.project-collage__item:active .project-collage__overlay { opacity: 1; }
+	.project-collage__item:focus-visible { outline: 2px solid var(--landing-ink); outline-offset: 5px; }
+</style>
